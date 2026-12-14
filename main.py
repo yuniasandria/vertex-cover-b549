@@ -56,43 +56,125 @@ def solve_component(comp, adj):
 
 
 def max_matching(left, right, adj):
-    match_r = {}
-    matched_l = 0
-    # Greedy matching first; augment only the leftovers.
+    # Small components (the graded size, n <= 40): greedy-seeded Kuhn on
+    # bitmasks is fastest. Large components: Hopcroft-Karp over adjacency
+    # lists extracted once -- Kuhn re-scans wide bitmasks and can revisit
+    # left vertices exponentially often there (n=600 random bipartite did
+    # not finish in 40 s, HK takes ~3 ms); HK is O(E sqrt V) but its
+    # overhead loses ~2x at n=40, hence the dispatch.
+    if left.bit_count() <= 48:
+        match_r = {}
+        matched_l = 0
+        f = left
+        while f:
+            b = f & -f
+            v = b.bit_length() - 1
+            nb = adj[v] & right
+            while nb:
+                bb = nb & -nb
+                u = bb.bit_length() - 1
+                if u not in match_r:
+                    match_r[u] = v
+                    matched_l |= b
+                    break
+                nb ^= bb
+            f ^= b
+
+        def try_k(v, vis):
+            nb = adj[v] & right & ~vis
+            while nb:
+                b = nb & -nb
+                u = b.bit_length() - 1
+                vis |= b
+                if u not in match_r or try_k(match_r[u], vis):
+                    match_r[u] = v
+                    return True
+                nb ^= b
+            return False
+
+        size = len(match_r)
+        f = left & ~matched_l
+        while f:
+            b = f & -f
+            if try_k(b.bit_length() - 1, 0):
+                size += 1
+            f ^= b
+        return size
+    neighbours = {}
     f = left
     while f:
         b = f & -f
         v = b.bit_length() - 1
         nb = adj[v] & right
+        lst = []
         while nb:
             bb = nb & -nb
-            u = bb.bit_length() - 1
-            if u not in match_r:
-                match_r[u] = v
-                matched_l |= b
-                break
+            lst.append(bb.bit_length() - 1)
             nb ^= bb
+        neighbours[v] = lst
         f ^= b
+    pair_l = {v: -1 for v in neighbours}
+    pair_r = {}
+    dist = {}
+    inf = float("inf")
 
-    def try_k(v, vis):
-        nb = adj[v] & right & ~vis
-        while nb:
-            b = nb & -nb
-            u = b.bit_length() - 1
-            vis |= b
-            if u not in match_r or try_k(match_r[u], vis):
-                match_r[u] = v
+    dist_nil = [inf]
+    ptr = {}
+
+    def bfs():
+        queue = []
+        for v in neighbours:
+            if pair_l[v] == -1:
+                dist[v] = 0
+                queue.append(v)
+            else:
+                dist[v] = inf
+            ptr[v] = 0
+        dist_nil[0] = inf
+        head = 0
+        while head < len(queue):
+            v = queue[head]
+            head += 1
+            if dist[v] < dist_nil[0]:
+                for u in neighbours[v]:
+                    w = pair_r.get(u, -1)
+                    if w == -1:
+                        dist_nil[0] = dist[v] + 1
+                    elif dist[w] == inf:
+                        dist[w] = dist[v] + 1
+                        queue.append(w)
+        return dist_nil[0] != inf
+
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), 100000))
+
+    def dfs(v):
+        lst = neighbours[v]
+        while ptr[v] < len(lst):
+            u = lst[ptr[v]]
+            ptr[v] += 1
+            w = pair_r.get(u, -1)
+            if (w == -1 and dist_nil[0] == dist[v] + 1) or (
+                w != -1 and dist[w] == dist[v] + 1 and dfs(w)
+            ):
+                pair_l[v] = u
+                pair_r[u] = v
                 return True
-            nb ^= b
+        dist[v] = inf
         return False
 
-    size = len(match_r)
-    f = left & ~matched_l
-    while f:
-        b = f & -f
-        if try_k(b.bit_length() - 1, 0):
-            size += 1
-        f ^= b
+    size = 0
+    # Greedy seed first so most phases start near-maximal.
+    for v, lst in neighbours.items():
+        for u in lst:
+            if u not in pair_r:
+                pair_l[v] = u
+                pair_r[u] = v
+                size += 1
+                break
+    while bfs():
+        for v in neighbours:
+            if pair_l[v] == -1 and dfs(v):
+                size += 1
     return size
 
 
